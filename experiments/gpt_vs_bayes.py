@@ -29,8 +29,9 @@ def bernoulli_kl(p, q):
 
 def compare(model, world, tok, objects, data_cfg, n=2000, seed=777):
     x, _ = get_batch(world, objects, tok, data_cfg, n, random.Random(seed))
-    with torch.no_grad():
-        probs = F.softmax(model(x)[0], dim=-1)               # (n, T, V)
+    model.eval()
+    with torch.no_grad():                                    # por trozos: ALCOVE ocupa mucha memoria
+        probs = torch.cat([F.softmax(model(x[i:i + 250])[0], dim=-1) for i in range(0, n, 250)])
     one, zero = tok.stoi["1"], tok.stoi["0"]
 
     stats = defaultdict(lambda: defaultdict(float))
