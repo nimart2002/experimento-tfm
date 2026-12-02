@@ -7,8 +7,9 @@ import random
 
 import torch
 
+from mundo.compositional import get_batch_with
 from mundo.config import DataConfig, GPTConfig, TrainConfig
-from mundo.dataset import IGNORE, get_batch, split_objects
+from mundo.dataset import IGNORE, get_batch, sample_observed, split_objects
 from gpt.model import GPT
 from mundo.records import build_record_tokenizer
 from mundo.world import World
@@ -35,7 +36,9 @@ def evaluate(model, x, y):
     return loss.item(), acc
 
 
-def train(data_cfg=None, model_cfg=None, train_cfg=None, verbose=True):
+def train(data_cfg=None, model_cfg=None, train_cfg=None, verbose=True, observe=sample_observed):
+    """observe: qué se ve en cada registro de ENTRENAMIENTO. Por defecto, la máscara estándar.
+    La evaluación siempre usa la máscara estándar."""
     data_cfg = data_cfg or DataConfig()
     train_cfg = train_cfg or TrainConfig()
     torch.manual_seed(train_cfg.seed)
@@ -86,7 +89,7 @@ def train(data_cfg=None, model_cfg=None, train_cfg=None, verbose=True):
         # 2. Un paso de entrenamiento
         for group in optimizer.param_groups:
             group["lr"] = get_lr(step, train_cfg)
-        x, y = get_batch(world, train_objs, tok, data_cfg, train_cfg.batch_size, rng)
+        x, y = get_batch_with(world, train_objs, tok, data_cfg, train_cfg.batch_size, rng, observe)
         _, loss = model(x, y)
         optimizer.zero_grad()
         loss.backward()
