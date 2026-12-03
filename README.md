@@ -40,7 +40,7 @@ Llamamos esquema generativo a una representación que recoge la **causa latente*
 
 ```
 experimento-tfm/
-├── mundo/          # mundo, registros, tokenizador, lotes, Bayes exacto, test composicional, config.py
+├── mundo/          # mundo, registros, tokenizador, lotes, Bayes exacto, test composicional, controles, config.py
 ├── gpt/            # model.py (GPT, 109.568 parámetros con 2 capas) y train.py
 ├── alcove/         # model.py (ALCOVE: un nodo oculto por registro guardado) y train.py
 ├── experiments/    # cada experimento del TFM (ver sección 5)
@@ -55,7 +55,7 @@ experimento-tfm/
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install torch matplotlib pytest
-python -m pytest          # deben salir 55 passed
+python -m pytest          # deben salir 60 passed
 ```
 
 Ejecuta siempre los comandos **desde la raíz del repositorio** y con el formato `python -m paquete.modulo`.
@@ -70,6 +70,8 @@ Ejecuta siempre los comandos **desde la raíz del repositorio** y con el formato
 | Varias semillas (5 GPT y 5 ALCOVE) | `python -m experiments.seeds` | `runs/seeds.json`, `runs/seeds.png` |
 | Barrido de configuraciones del GPT | `python -m experiments.sweep` | `runs/sweep.json`, `runs/sweep.png` |
 | Test composicional F4 → F5 | `python -m experiments.compositional` | `runs/composicional.json`, `runs/composicional.png` |
+| Ensayo literal (qué tokens ve el GPT) | `python -m experiments.ensayo_literal` | tabla en la terminal |
+| Controles del tutor (C1, C2a, C2b) | `python -m experiments.controls` | `runs/controles.json`, `runs/controles.png` |
 
 Los experimentos largos se pueden reanudar si se interrumpen. Con `--solo-figura` se vuelve a dibujar la figura sin entrenar.
 
@@ -132,7 +134,8 @@ Entrenamos en dos condiciones, que solo difieren en **qué se observa a la vez**
 
 | | P(relación) | $G_{45}$ | KL |
 |---|---|---|---|
-| Esquema (Bayes) | 0,82 | 0,64 | 0 |
+| Esquema: compone a través de $z$ (Bayes) | 0,82 | 0,64 | 0 |
+| Encadena a través de F3 visible | 0,705 | 0,41 | — |
 | Sin composición (ignora F4) | 0,50 | 0 | 0,222 |
 | GPT, estándar | 0,820 ± 0,023 | 0,640 ± 0,049 | 0,006 |
 | ALCOVE, estándar | 0,821 ± 0,006 | 0,642 ± 0,009 | 0,003 |
@@ -140,10 +143,53 @@ Entrenamos en dos condiciones, que solo difieren en **qué se observa a la vez**
 | **ALCOVE, composicional** | **0,565 ± 0,002** | 0,132 ± 0,004 | 0,150 |
 
 - En la condición estándar, los dos modelos aprenden la relación exacta.
-- En la condición composicional, **ninguno compone**. En el GPT, 4 de 5 semillas quedan en 0,46–0,50, el nivel de azar. La semilla 2 llega a 0,70 ($G_{45} = 0{,}40$): es una composición parcial que merece análisis.
+- En la condición composicional, **ninguno compone**. En el GPT, 4 de 5 semillas quedan en 0,46–0,50, el nivel de azar. La semilla 2 llega a 0,70 ($G_{45} = 0{,}40$), justo el valor de encadenar a través de F3 (sección 5.5).
 - ALCOVE consigue un poco más (0,565) porque conecta registros del mismo objeto a través de F3.
 
 Figura: `figuras/composicional_gpt_alcove.png`.
+
+**Identificabilidad (F.5).** Sin ver nunca F4 y F5 juntos, los datos solo fijan las tablas (F3, F4) y (F3, F5). Cualquier valor de P(relación) entre 0,64 y 1 es compatible con ellas (cotas de Fréchet). El 0,82 sale de los datos **más** la suposición de una causa común, que es justo lo que llamamos esquema. El 0,50 queda fuera de ese intervalo: no es "otra hipótesis sobre el mundo", sino no integrar lo aprendido.
+
+### 5.5 Ensayo literal: qué ve exactamente el GPT
+
+A propuesta del tutor, miramos los tokens de un registro de entrenamiento y del registro de prueba que falla.
+
+- En la condición composicional, **el valor de F5 nunca es objetivo de la pérdida cuando F4 está visible** (0 de 45.693 registros con F4 visible, en una muestra de 100.000). La prueba pregunta justo en esa situación.
+- Si en un registro de prueba cambiamos F4 por su opuesto, la predicción de F5 apenas se mueve en las semillas 0, 1, 3 y 4. En la semilla 2 sí cambia (de 0,26 a 0,58).
+- **Tres niveles en el test.** Encadenar a través de F3 visible, como si F3 fuera la causa, da $0{,}82^2 + 0{,}18^2 = 0{,}705$ y $G_{45} = 0{,}41$. La semilla 2 da **0,704 y 0,40**. Es decir, compone, pero por el rasgo visible y no por $z$. Por eso hereda el ruido de F3 dos veces.
+
+### 5.6 Control 2: dar al modelo el verdadero $z$
+
+Añadimos el token `Z 0/1` justo después de la categoría (`<bos> CAT ZET Z 1 F1 ? ...`). Z no es objetivo de la pérdida, y F4 y F5 siguen sin verse nunca juntos. Usamos 5 semillas.
+
+| Condición | Prueba | P(relación) (óptimo 0,82) | P(F5 = v ⊕ z) (óptimo 0,90) |
+|---|---|---|---|
+| Original (sin Z) | — | 0,539 ± 0,102 | 0,531 |
+| **C2a:** Z siempre visible | Z visible | **0,811 ± 0,039** | 0,875 |
+| C2b: Z visible en la mitad de los registros | Z visible | 0,827 ± 0,004 | 0,896 |
+| **C2b:** Z visible en la mitad de los registros | **Z oculto** | **0,528 ± 0,044** | 0,519 |
+
+- **Con $z$ visible, el GPT acierta**, y lo hace en la misma posición que nunca tuvo pérdida. Por tanto, el fallo del test composicional **no** se debe a esa posición sin entrenar, ni a no saber combinar $z$ con el resto.
+- **Sin $z$, no lo recupera desde F4**, aunque lo haya visto en la mitad de los registros. El cuello de botella es la **inferencia F4 → $z$**. Z va antes que F4 en el registro, así que el modelo solo aprende la dirección $z$ → F4.
+
+### 5.7 Control 1: mismo número de registros, otras combinaciones
+
+F4 y F5 se ven juntos solo en RUD (0,0) y KAV (0,1). En MIP (1,0) y ZET (1,1) nunca. Probamos en estas dos últimas.
+
+En RUD y KAV $u = 0$, así que allí la regla real (F5 = F4 ⊕ u ⊕ v) no se distingue de la regla de superficie F5 = F4 ⊕ v. En MIP y ZET, esa regla da lo contrario de la verdad. Esto no es un fallo de la elección: con **cualquier** par de categorías existe una regla así. Los niveles esperados en las categorías reservadas son 0,82 si compone a través de $z$, 0,50 si ignora F4 y 0,18 si transfiere la regla de superficie.
+
+| Condición | Prueba | P(relación) | $G_{45}$ |
+|---|---|---|---|
+| Original (nunca juntos) | MIP, ZET | 0,532 ± 0,078 | 0,069 |
+| C1: juntos en RUD, KAV | RUD, KAV | 0,833 ± 0,009 | 0,667 |
+| **C1: juntos en RUD, KAV** | **MIP, ZET (reservadas)** | **0,407 ± 0,084** | −0,177 |
+
+- Donde los ha visto juntos, aprende la relación exacta.
+- En las categorías reservadas queda **por debajo del azar**, en 4 de 5 semillas. Transfiere la regla de superficie que se veía entre categorías, en vez de componer a través de $z$ dentro de cada categoría.
+
+Figura de las secciones 5.6 y 5.7: `figuras/controles.png`.
+
+> Los controles usan un conjunto de prueba equivalente al de 5.4, pero no idéntico: el generador consume los números aleatorios en otro orden. Por eso la referencia original da 0,539 aquí y 0,526 allí.
 
 ## 6. Conclusiones
 
@@ -152,18 +198,23 @@ Figura: `figuras/composicional_gpt_alcove.png`.
 1. Las métricas en distribución (KL, $G_{34}$) no distinguen esquema de ejemplares: ALCOVE las alcanza sin variables latentes.
 2. Con lr 1e-3, el GPT aprende F4, F5 e Y2 en todas las semillas; Y1 es el campo más difícil.
 3. En el test composicional, ni el GPT ni ALCOVE combinan de forma fiable relaciones que han visto por separado.
-4. **Con esta configuración, no hay evidencia de que el GPT forme un esquema generativo**: aprende las relaciones, pero no las organiza alrededor de $z$.
+4. El fallo no se debe a que la posición de prueba no tuviera entrenamiento, ni a no saber usar $z$: con $z$ visible, el GPT acierta (C2a).
+5. El GPT **no infiere $z$ a partir de lo observable** para reutilizarlo (C2b). Cuando generaliza entre categorías, transfiere reglas de superficie (C1). La única composición observada (semilla 2) va por el rasgo visible F3, no por $z$.
+6. **Con esta configuración, no hay evidencia de que el GPT forme un esquema generativo**: aprende las relaciones y sabe usar la causa latente si se la dan, pero no la construye ni la reutiliza para combinar lo aprendido por separado.
 
 **No podemos afirmar todavía:**
 
 - Que el GPT *no pueda* formar esquemas (otros tamaños, otros datos u otro entrenamiento podrían cambiarlo).
 - Qué representa internamente. Habría que hacer sondas de $z$ (objetivo D), sobre todo en la semilla 2 composicional.
-- Si el resultado depende de la identificabilidad del mundo (F.5).
+- Que la semilla 2 encadene por F3: es una hipótesis compatible con dos medidas, pero en una sola semilla.
+- Que los resultados valgan para modelos grandes o preentrenados.
 
 ## 7. Próximos pasos
 
-- Sondas lineales de $z$ en las capas del GPT: comparar la semilla 2 composicional con las demás.
-- Variantes del test composicional (otras parejas de campos, más datos, currículo).
+- Sondas lineales de $z$ en las capas del GPT, en la posición de F4: ¿está $z$ representado aunque no se use? Comparar la semilla 2 composicional con las demás.
+- Supervisar la inferencia: poner Z **después** de las propiedades y como **objetivo** de la pérdida. ¿Compone entonces sin Z en la prueba?
+- Otras particiones del control 1, y aplicar los controles a ALCOVE.
+- Variantes del test composicional (otras parejas de campos, orden de los campos, currículo).
 - Repetir el estudio con un modelo preentrenado (por ejemplo, Mistral) y GPU.
 
 ## Referencias
